@@ -230,8 +230,7 @@ number("III Results", "station coverage with half of the blocks or fewer", lambd
 number("Ethical risks", "lowest station coverage", lambda: (f"with a coverage down to {r2(min(v for vs in stc.values() for v in vs))}"))
 es_st = [a("Deep ensemble", "raw", "station", f, "mean_epis_sd_log") for f in FRACTIONS]
 es_car = [a("Deep ensemble", "raw", "car", f, "mean_epis_sd_log") for f in FRACTIONS]
-number("III Results", "ensemble epistemic SD station vs cars", lambda: (f"({rng(min(es_st), max(es_st), r2)} against {rng(min(es_car), max(es_car), r2)};"))
-claim("III Results", "ensemble epistemic SD larger at the station than for the cars at every fraction", lambda: (all(x > y for x, y in zip(es_st, es_car))))
+number("IV Discussion", "ensemble epistemic SD when blocks are removed", lambda: (f"their epistemic spread stays at {rng(min(ee), max(ee), r2)} when blocks are removed"))
 mc_st = [a("MC dropout", "raw", "station", f, "mean_epis_sd_log") for f in FRACTIONS]
 mc_car = [a("MC dropout", "raw", "car", f, "mean_epis_sd_log") for f in FRACTIONS]
 
@@ -255,8 +254,13 @@ E, P, Mc = "Deep ensemble (raw)", "PDP (raw)", "MC dropout (raw)"
 d, lo, hi = pdiff(1.0, E, P)
 number("III Results", "ensemble - PDP at 100%", lambda: (f"{signed(d, 3)}\\ugm{{}} against PDP (95\\% block-bootstrap interval {interval(lo, hi, 3)})"))
 claim("III Results", "ensemble has the lowest CRPS at 100% (both intervals below 0)", lambda: (hi < 0 and pdiff(1.0, E, Mc)[2] < 0))
+d_ep = pdiff(1.0, E, P)[0]
 d, lo, hi = pdiff(1.0, E, Mc)
 number("III Results", "ensemble - MC dropout at 100%", lambda: (f"and {signed(d, 3)}\\ugm{{}} against MC dropout ({interval(lo, hi, 3)})"))
+rel_p = -100 * d_ep / a("PDP", "raw", "all", 1.0, "crps")
+rel_m = -100 * d / a("MC dropout", "raw", "all", 1.0, "crps")
+number("III Results", "relative size of the differences at 100%", lambda: (f"i.e.\\ {r1(rel_p)} and {r1(rel_m)}\\%: consistent, but small"))
+number("IV Discussion", "cost and gain of the ensemble", lambda: (f"This costs five trainings instead of one for a CRPS gain of {r1(rel_p)}\\% over PDP"))
 d, lo, hi = pdiff(0.1, P, E)
 number("III Results", "PDP - ensemble at 10%", lambda: (f"(PDP minus ensemble {signed(d, 3)}, {interval(lo, hi, 3)};"))
 claim("III Results", "'tied' at 10%: the interval of PDP - ensemble contains 0", lambda: (lo <= 0 <= hi))
@@ -283,7 +287,6 @@ number("III Results", "wins at 10 and 25%",
        lambda: (f"PDP beats the ensemble in {wins(0.1, 'PDP', 'Deep ensemble')[0]} and {wins(0.25, 'PDP', 'Deep ensemble')[0]} splits "
        f"and MC dropout in {wins(0.1, 'PDP', 'MC dropout')[0]} and {wins(0.25, 'PDP', 'MC dropout')[0]}"))
 oth = agg[(agg.run != "main split") & (agg.group == "all")]
-number("III Results", "largest CRPS over the other splits", lambda: (f"(largest CRPS {r1(oth.crps.max())}\\ugm)"))
 
 # ---- qualitative claims of the abstract, discussion and summary
 crps = {f: {m: a(m, "raw", "all", f, "crps") for m in METHODS} for f in FRACTIONS}
@@ -292,6 +295,8 @@ claim("Abstract/IV", "with few places (10%) PDP is as good or better than the en
       lambda: (round(crps[0.1]["PDP"], 2) <= round(crps[0.1]["Deep ensemble"], 2)))
 claim("Abstract/IV", "with few places (10%) MC dropout is as good as PDP (rounded CRPS)",
       lambda: (r2(crps[0.1]["MC dropout"]) == r2(crps[0.1]["PDP"])))
+_dm = pdiff(1.0, Mc, P)
+number("IV Discussion", "MC dropout - PDP with all blocks", lambda: (f"MC dropout matches PDP at every fraction (with all blocks {plus(_dm[0], 3)}\\ugm, {interval(_dm[1], _dm[2], 3)})"))
 claim("IV Discussion", "MC dropout 'matches PDP at every fraction': every interval of MC dropout - PDP contains 0",
       lambda: (all(pdiff(f, Mc, P)[1] <= 0 <= pdiff(f, Mc, P)[2] for f in FRACTIONS)))
 ss100 = {m: a(m, "raw", "all", 1.0, "ssrat") for m in METHODS}
@@ -360,11 +365,7 @@ skill = {m: 100 * summ(m).skill_vs_climatology for m in NN + ["rf"]}
 for m, name in [("pdp", "PDP"), ("mcdropout", "MC dropout"), ("ensemble", "Ensemble"), ("rf", "Random forest")]:
     r = summ(m)
     sk = signed(100 * r.skill_vs_climatology, 1)
-    if np.isclose(skill[m], max(skill.values())):
-        sk = r"\textbf{" + sk + "}"
     d1 = r1(day1[m])
-    if np.isclose(day1[m], max(day1.values())):
-        d1 = r"\textbf{" + d1 + "}"
     row = (f"{name} & {sk} [{signed(100 * r.skill_ci_lo, 1)}, {signed(100 * r.skill_ci_hi, 1)}] & {d1} & {int(r.wins)}/{int(r.origins)} & "
            f"{fmt(100 * r.coverage90, 0)} ({fmt(100 * r.coverage90_min, 0)}--{fmt(100 * r.coverage90_max, 0)}) \\\\")
     number("Table II", name, lambda: (row))
