@@ -1,0 +1,10 @@
+# Packages needed to run the two studies, RUN-STUDIES.py and report/report_numbers.py (Python 3.8 or later).
+#   pip install -r requirements.txt
+# The exact versions of the final run are in requirements-lock.txt (pip install -r requirements-lock.txt to match them).
+numpy
+pandas
+scipy
+matplotlib
+scikit-learn>=1.1   # the temporal study needs 1.1 or later
+torch               # the CPU build is enough
+jupyter             # includes nbclient, nbformat and ipykernel, used by RUN-STUDIES.py

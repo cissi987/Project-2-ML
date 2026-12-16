@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 """Run the two studies of the project from start to end.
 
-    python RUN-STUDIES.py                    # SPATIAL-STUDY.ipynb, then TEMPORAL-STUDY.ipynb (several hours on a CPU)
-    python RUN-STUDIES.py --smoke            # quick check that everything runs (a few minutes per notebook)
+    python RUN-STUDIES.py                    # SPATIAL-STUDY.ipynb, then TEMPORAL-STUDY.ipynb (about 70 min on a laptop CPU)
+    python RUN-STUDIES.py --smoke            # quick check that everything runs (a few minutes); writes to smoke_run/ only
     python RUN-STUDIES.py --only temporal    # one study only (spatial | temporal)
     python RUN-STUDIES.py --set N_REPEATS=3 --set "RUN_METHODS=['pdp']"   # change parameters of this run only
+    python RUN-STUDIES.py --versions         # print the Python and package versions and write them to requirements-lock.txt
 
 Each notebook runs in its own Jupyter kernel from the project folder, cell by cell, with progress printed here. The notebooks
 in the project folder are not modified: the executed copies (with their printed outputs) are saved to data/private/runs/,
@@ -12,8 +13,11 @@ which is never committed, because printed outputs come from the confidential dat
 by the notebooks themselves to results/spatial/, results/temporal/, figures/spatial/ and figures/temporal/.
 
 Parameters given with --set (and --smoke, --data) are written into a cell inserted right after the cell tagged "parameters",
-so they override the defaults of this run only. Requires: jupyter (nbclient, nbformat, ipykernel) and the packages of the notebooks
-(numpy, pandas, scipy, matplotlib, scikit-learn, torch). Works with Python 3.8 or later.
+so they override the defaults of this run only. A smoke run writes its results and figures to smoke_run/ and its confidential
+files to data/private/smoke/, so it never overwrites the results of a full run.
+
+Requires jupyter (nbclient, nbformat, ipykernel) and the packages of the notebooks (numpy, pandas, scipy, matplotlib,
+scikit-learn, torch): pip install -r requirements.txt. Works with Python 3.8 or later.
 """
 import argparse
 import ast
@@ -30,7 +34,10 @@ STUDIES = {
     "temporal": "TEMPORAL-STUDY.ipynb",
 }
 RUNS_DIR = os.path.join("data", "private", "runs")
+SMOKE_DIR = "smoke_run"  # results and figures of smoke runs (not committed)
 REQUIRED_PACKAGES = ["nbformat", "nbclient", "ipykernel", "numpy", "pandas", "scipy", "matplotlib", "sklearn", "torch"]
+DIST_NAMES = {"sklearn": "scikit-learn"}  # import name -> name on PyPI
+LOCK_FILE = "requirements-lock.txt"
 
 
 def fmt_seconds(s: float) -> str:
@@ -71,6 +78,30 @@ def check_packages() -> None:
     if missing:
         names = ["scikit-learn" if m == "sklearn" else m for m in missing]
         sys.exit("Missing packages: " + ", ".join(names) + "\nInstall them, e.g.  pip install " + " ".join(names))
+
+
+def package_versions() -> Dict[str, str]:
+    """Installed version of every package the studies need (PyPI names), plus jupyter if it is installed."""
+    from importlib import metadata
+
+    versions = {}
+    for name in REQUIRED_PACKAGES + ["jupyter"]:
+        dist = DIST_NAMES.get(name, name)
+        try:
+            versions[dist] = metadata.version(dist)
+        except metadata.PackageNotFoundError:
+            pass
+    return versions
+
+
+def environment_text() -> str:
+    """Python version, platform and package versions, as the header and lines of a pip requirements file."""
+    import platform
+
+    lines = [f"# exact versions of this environment, written by: python RUN-STUDIES.py --versions",
+             f"# python {platform.python_version()} on {platform.platform()} ({platform.machine()})"]
+    lines += [f"{name}=={version}" for name, version in package_versions().items()]
+    return "\n".join(lines) + "\n"
 
 
 def parameter_cell_index(nb) -> int:
@@ -150,7 +181,8 @@ def run_notebook(study: str, settings: Dict[str, object], args) -> Dict[str, obj
 
     out_dir = os.path.join(PROJECT_DIR, RUNS_DIR)
     os.makedirs(out_dir, exist_ok=True)
-    out_path = path if args.inplace else os.path.join(out_dir, name.replace(".ipynb", "_executed.ipynb"))
+    suffix = "_smoke_executed.ipynb" if effective.get("SMOKE_TEST") else "_executed.ipynb"
+    out_path = path if args.inplace else os.path.join(out_dir, name.replace(".ipynb", suffix))
 
     client = NotebookClient(nb, timeout=args.timeout, kernel_name=args.kernel, allow_errors=False,
                             resources={"metadata": {"path": PROJECT_DIR}})
@@ -197,7 +229,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--keep-going", action="store_true", help="run the next study even if one fails")
     parser.add_argument("--timeout", type=int, default=None, help="time limit per cell in seconds (default: none)")
     parser.add_argument("--kernel", default="python3", help="Jupyter kernel name (default: python3)")
+    parser.add_argument("--versions", action="store_true",
+                        help=f"print the Python and package versions, write them to {LOCK_FILE} and stop")
     args = parser.parse_args(argv)
+
+    if args.versions:
+        text = environment_text()
+        with open(os.path.join(PROJECT_DIR, LOCK_FILE), "w") as f:
+            f.write(text)
+        print(text + f"written to {LOCK_FILE}")
+        return 0
 
     check_packages()
     studies = args.only or list(STUDIES)
@@ -208,11 +249,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         settings["DATA_PATH"] = args.data
 
     os.chdir(PROJECT_DIR)
-    print(f"project folder: {PROJECT_DIR}\nstudies: {', '.join(studies)}" + ("  (smoke test)" if args.smoke else ""))
+    print(f"project folder: {PROJECT_DIR}\nstudies: {', '.join(studies)}"
+          + (f"  (smoke test: outputs in {SMOKE_DIR}/ and data/private/smoke/)" if args.smoke else ""))
+    print("environment: " + environment_text().splitlines()[1][2:] + "; "
+          + ", ".join(f"{k} {v}" for k, v in package_versions().items()))
     reports = []
     for study in studies:
         nb_params = notebook_parameters(study)
         own = {k: v for k, v in settings.items() if k in nb_params or k in ("SMOKE_TEST", "DATA_PATH")}
+        if args.smoke:  # keep the results of the full run: smoke outputs go to their own folders unless set explicitly
+            for key, folder in (("RESULTS_DIR", f"{SMOKE_DIR}/results/{study}"), ("FIGURES_DIR", f"{SMOKE_DIR}/figures/{study}"),
+                                ("PRIVATE_DIR", f"data/private/smoke/{study}")):
+                if key in nb_params and key not in own:
+                    own[key] = folder
         skipped = sorted(set(settings) - set(own))
         if skipped and len(studies) > 1:
             print(f"(not a parameter of {STUDIES[study]}, ignored there: {', '.join(skipped)})")
@@ -232,7 +281,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     for r in reports:
         print(f"  {STUDIES[r['study']]:22s} {r['status']:12s} {fmt_seconds(r['seconds'])}")
     if all(r["status"] == "ok" for r in reports) and len(reports) == len(studies):
-        print("\nnon-confidential outputs: results/spatial/, results/temporal/, figures/spatial/, figures/temporal/")
+        where = f"{SMOKE_DIR}/results/, {SMOKE_DIR}/figures/" if args.smoke else "results/, figures/"
+        print(f"\nnon-confidential outputs: {where}")
         return 0
     return 1
 

@@ -1,0 +1,29 @@
+# ---- Confidential (data-use agreement with Sparrow City AG): never commit ----
+# The input table and everything derived from it row by row: test predictions, split block lists,
+# the hourly forecast and the executed notebooks (data/private/), and any copy of the data elsewhere.
+data/
+*.csv
+!results/**/*.csv
+*.parquet
+*.feather
+*.pkl
+*.npz
+# trained networks are fitted to the data: not published
+*.pt
+*.pth
+
+# ---- Quick test runs (python RUN-STUDIES.py --smoke) ----
+smoke_run/
+
+# ---- LaTeX build files (report/report.pdf is committed) ----
+report/*.aux
+report/*.bbl
+report/*.blg
+report/*.log
+report/*.out
+report/*.synctex.gz
+
+# ---- Python, Jupyter, macOS ----
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
