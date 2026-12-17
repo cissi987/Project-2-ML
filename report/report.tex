@@ -1,0 +1,324 @@
+% CS-433 Machine Learning, Project 2 (ML4Science) -- report
+% Limits (project description): 4 pages of main text; references, acknowledgements and an appendix on extra pages.
+% Required: an "Ethical risks" section (200-400 words, not counted in the 4 pages) and a description of AI usage in the appendix.
+% Never put confidential data (raw values, rows, station identifiers) in the report: aggregate results only.
+% \todo{...} (red in the PDF) marks text that still depends on our results or choices.
+\documentclass[10pt,conference,compsocconf]{IEEEtran}
+
+\usepackage{hyperref}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage[font=small,skip=3pt]{caption}
+\usepackage{microtype}
+\usepackage{xcolor}
+
+\hypersetup{hidelinks}
+\graphicspath{{../figures/spatial/}{figures/}}
+\newcommand{\gr}[1]{#1}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\pmtf}{PM$_{2.5}$}
+\newcommand{\ugm}{\,\textmu g\,m$^{-3}$}
+
+\begin{document}
+
+\title{Where and When Can We Trust Neural \pmtf{} Predictions?\\
+Data-Efficient Uncertainty Quantification in Space and Time in Lausanne}
+
+\author{
+  Cl\'ementine Baudou \& Lucas Olivier\\
+  \textit{CS-433 Machine Learning, EPFL --- in collaboration with the HOMES Lab, EPFL}\\
+  \texttt{clementine.baudou@epfl.ch}, \texttt{lucas.olivier@epfl.ch}
+}
+
+\maketitle
+
+\begin{abstract}
+Urban air-quality alerts need predictions with a trustworthy uncertainty, but the measurements that train them cover only part of a city.
+We ask whether a neural network can also say how far to trust its prediction at a place it has never seen or in the coming days, and how this changes when training data are scarce.
+We benchmark a network predicting a Gaussian (PDP), Monte Carlo dropout and a deep ensemble on mobile and fixed-station measurements in Lausanne, training each on 10 to 100\% of the training places and testing it on held-out places and on the following week.
+With all places, the deep ensemble gives the best probabilistic predictions; with few places, PDP and MC dropout are as good, and all methods become over-confident, which one scaling factor fitted on held-out places corrects.
+The epistemic uncertainty does not grow when places are removed, so it does not signal data scarcity.
+Forward in time, the models improve on a climatology by up to 4\% in CRPS, almost entirely on the first day, and their intervals fail when concentrations rise above those of the preceding weeks.
+Predicted uncertainties should therefore be recalibrated on held-out data before use; with ten test places, one test station and one episode, these findings are indicative.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Air pollution is one of the largest environmental threats to human health: fine particulate matter (\pmtf) is linked to cardiovascular and respiratory disease, and in 2021 the World Health Organization lowered its guidelines to 5\ugm{} (annual mean) and 15\ugm{} (24-hour mean)~\cite{who2021}.
+Concentrations change from street to street and from hour to hour, but fixed monitoring stations are few and see only their own location~\cite{apte2017,messier2018}.
+Cars carrying sensors map pollution at a much finer scale, and machine-learning models that combine these measurements with land-use, traffic and weather data can extend the maps to places and times that were not measured~\cite{hasenfratz2015,messier2018}.
+
+A map or a forecast is only useful for decisions if its users know how far to trust it: a municipality deciding whether to issue a pollution alert needs the \emph{probability} that a threshold is exceeded, not only a best guess~\cite{murad2021}.
+A single predicted value cannot tell a well-measured street from an extrapolation to an unmeasured neighborhood, so we need models that predict a distribution.
+Following Haynes et al.~\cite{haynes2023}, we distinguish two sources of predictive variance.
+\emph{Aleatoric} uncertainty is the variability that remains in the target when the predictors are fixed; here it comes from sensor noise and variation within one 100\,m cell and hour, and more data do not reduce it, although other predictors can.
+\emph{Epistemic} uncertainty is the model's lack of knowledge: it is large for conditions rarely seen in training, such as unmeasured places, and it should shrink as data are added~\cite{kendall2017}.
+
+Mohamed and Gong compared geostatistical models (kriging and Gaussian processes) with machine-learning models on hourly \pmtf{} from about 1{,}000 low-cost PurpleAir sensors in California~\cite{mohamed2026}.
+Hybrid models, which feed kriging predictions to the machine-learning models, were the most accurate, but only the statistical models and the random forest gave prediction intervals; the neural-network ensemble gave point predictions only.
+Gaussian processes have also quantified the calibration uncertainty of low-cost mobile and fixed sensors, on simulated data~\cite{smith2019}.
+Accuracy is therefore not the whole question: \emph{can a neural network tell how far to trust it in unmeasured places and in the coming days, and what happens when fewer places are measured?}
+
+In collaboration with the HOMES Lab (EPFL), we address this question with mobile and fixed-station measurements from May and June 2024 in Lausanne.
+As in their study, we start from the simplest neural uncertainty quantification (UQ) method, a network that predicts a Gaussian distribution (PDP), and compare it with two popular ways of adding epistemic uncertainty: Monte Carlo (MC) dropout and deep ensembles.
+Our contributions are:
+\begin{itemize}\setlength{\itemsep}{0pt}\setlength{\topsep}{1pt}
+  \item a data-efficiency benchmark of the three methods on held-out places, with 10, 25, 50 and 100\% of the training places, and a rolling-origin forecast of the following week;
+  \item the findings that the deep ensemble pays off only with enough places, that scarce data cost calibration more than accuracy, and that the epistemic uncertainty does not signal it, whereas a one-parameter recalibration on held-out places fixes it;
+  \item the finding that forward in time the models improve only modestly on a climatology and fail when concentrations change.
+\end{itemize}
+
+% =====================================================================
+\section{Models and Methods}
+\label{sec:methods}
+
+\subsection{Model: a predicted distribution}
+\label{sec:model}
+For each measurement with features $\mathbf{x}$, all methods predict a distribution of the target $y=\log(1+\text{\pmtf})$, standardized with the statistics of the training data.
+They share one multilayer perceptron (MLP) and differ only in how the predictive distribution is obtained.
+
+\emph{PDP.} The most basic and most widely used neural approach to UQ in regression is the mean--variance estimation network, introduced by Nix and Weigend~\cite{nix1994} and called parametric distributional prediction (PDP) by Haynes et al.~\cite{haynes2023}.
+It outputs the mean $\mu(\mathbf{x})$ and the variance $\sigma^2(\mathbf{x})$ of a Gaussian and is trained by minimizing the Gaussian negative log-likelihood (NLL) instead of the squared error:
+\begin{equation}
+  \mathcal{L} = \frac{1}{N}\sum_{i=1}^{N} \frac{1}{2}\left[\log\sigma^2(\mathbf{x}_i) + \frac{\bigl(y_i-\mu(\mathbf{x}_i)\bigr)^2}{\sigma^2(\mathbf{x}_i)}\right].
+  \label{eq:nll}
+\end{equation}
+It is the usual baseline of neural UQ and the building block of MC dropout and deep ensembles~\cite{lakshminarayanan2017,haynes2023}.
+Its predicted $\sigma(\mathbf{x})$ captures the aleatoric uncertainty only: a single PDP network has no estimate of its own epistemic uncertainty.
+Since the target is $\log(1+\text{\pmtf})$, the predictive distribution of \pmtf{} is a right-skewed shifted log-normal with closed-form quantiles, exceedance probabilities and scores.
+We train with the $\beta$-NLL loss~\cite{seitzer2022}, which weights each sample's NLL by $\sigma^{2\beta}$ (without gradient through the weight) so that the network cannot neglect hard samples by inflating their variance; the variance head uses a softplus with a small floor.
+
+\emph{Adding epistemic uncertainty.} MC dropout~\cite{gal2016} keeps the dropout layers of the PDP network active at prediction time and repeats $T$ stochastic forward passes, each giving $(\mu_t,\sigma_t^2)$.
+Deep ensembles~\cite{lakshminarayanan2017} instead train $M$ PDP networks independently from different random initializations, so they cost $M$ trainings instead of one.
+In both cases the predictive distribution is the equal-weight mixture of the $M$ (or $T$) Gaussians, with mean $\bar\mu=\frac{1}{M}\sum_m\mu_m$ and total variance~\cite{kendall2017}
+\begin{equation}
+  \sigma^2_{\text{tot}} = \underbrace{\tfrac{1}{M}\textstyle\sum_m \sigma_m^2}_{\text{aleatoric}} + \underbrace{\tfrac{1}{M}\textstyle\sum_m (\mu_m-\bar\mu)^2}_{\text{epistemic}}.
+  \label{eq:decomp}
+\end{equation}
+For all methods, an optional post-hoc recalibration multiplies the predicted spread by one factor fitted by maximum likelihood on validation data~\cite{haynes2023}.
+
+
+\subsection{Hyperparameters}
+\label{sec:hyper}
+All networks are trained with AdamW and early stopping on the validation NLL (patience 20 epochs, at most 200; MC dropout 15 and 150).
+Each method is tuned once by random search with all training blocks, selected by the validation NLL, and reused for every fraction (search spaces and fixed settings: Appendix~\ref{app:hyper}).
+For PDP, 30 configurations selected $\beta=1$, three hidden layers of 64 units, dropout 0.2 (as a regularizer) and learning rate $10^{-3}$; with the plain NLL ($\beta=0$) the validation NLL rises from 1.23 to 1.30, and without dropout to 1.33.
+For MC dropout, 30 configurations of a smaller space selected four layers of 64 units and dropout 0.2 ($T=100$ passes).
+The deep ensemble keeps the best of the three best PDP configurations trained as ensembles of $M=5$; its validation NLL falls from 1.29 with one member to 1.21 with five, and hardly beyond.
+
+\subsection{Data}
+\label{sec:data}
+The dataset was prepared by the HOMES Lab (EPFL) from non-public measurements provided by Sparrow City AG.
+After removing rows with missing values or negative concentrations, it contains 13{,}730 \pmtf{} measurements in Lausanne between 1~May and 11~June 2024: 86\% from instrumented cars and 14\% from fixed stations. Each measurement is assigned to a cell of a 100\,m grid (Swiss LV95 coordinates, EPSG:2056), and the bounding box of the data is divided into an $8\times8$ grid of spatial blocks, of which 50 contain measurements; the stations lie in two of them.
+Concentrations are low and right-skewed (mean 3.2\ugm, standard deviation 3.8\ugm), and higher at the stations (4.8\ugm) than in the car measurements (2.9\ugm).
+Each measurement has 15 features: meteorology (wind components, sunshine duration), land use and traffic around the location (distance to the nearest major road, road length within 100 and 300\,m, residential density, building coverage, forest cover), inlet height, terrain elevation of the grid cell, mean vehicle speed in the cell during the hour (zero for stations), the hour of the day (sine and cosine) and the platform (car or station).
+Coordinates and time stamps are not used as features, so that the models transfer to unseen places.
+Features are standardized with the statistics of the training subset and clipped to the range seen in training, which prevents extreme extrapolation when few places are used.
+
+\subsection{Experimental protocol}
+\label{sec:protocol}
+\emph{Spatial split.} Whole spatial blocks are assigned to the test set (10 blocks, 4{,}740 rows), the validation set (6 blocks, 1{,}289 rows, used for early stopping, tuning and recalibration) or the training set (34 blocks, 7{,}701 rows), so every method is evaluated on places it has never seen~\cite{roberts2017}.
+The test set is the random draw of blocks whose share of station measurements and \pmtf{} distribution are closest to the training data; one station block is in the training set and one in the test set (21\% of the test rows), and the validation set has none.
+Nine further split strategies (random, checkerboard, east and west regions, and 5-fold blocks) test the robustness of the comparison.
+
+\emph{Data efficiency.} Each method is trained on 10, 25, 50 and 100\% of the training \emph{blocks}, i.e.\ 4, 9, 17 and 34 places with all their rows (nested subsets), with the test set fixed.
+Since the training set has a single station block, it is kept in every subset, and the fractions vary the number of places covered by the mobile measurements. Because the results depend on which places are drawn, the smaller fractions are repeated with five random draws, and 100\% with five network seeds; we report the mean $\pm$ standard deviation over repeats. Patience for early stopping is counted in gradient steps of a full-data epoch, so that every fraction gets the same training budget, and ensemble members whose validation NLL exceeds the median of the members by more than 0.3 are discarded (Appendix~\ref{app:hyper}).
+The test blocks are used only for the final scores: tuning, early stopping, recalibration and the removal of members use the validation blocks.
+Differences between methods on the main test set are assessed with a block bootstrap (2000 resamples of the test blocks, paired across methods).
+
+\emph{Forecasting forward in time.} Here the models predict the coming days, at places that may also appear in training.
+In a rolling-origin backtest~\cite{hyndman2021}, at each of 11 origins (every two days from 15~May to 4~June) the models are trained on the data before the origin (the last five days for validation) and scored on every measurement of the next seven days (from late May only stations, as the cars stopped).
+The weather and the regional level (daily station mean of $\log(1+\text{\pmtf})$) of the coming days are unknown at the origin, so 60 scenarios simulate them, from blocks of three past days and a first-order autoregressive model; the models see the previous day's level, known only on day~1.
+Each test measurement is predicted at its own place and compared with the climatology of its hour and measurement type (cars, or the same station).
+The 90\% intervals are widened by conformal factors per horizon~\cite{angelopoulos2021}, fitted only on origins whose test weeks do not overlap the scored one, and the hyperparameters are tuned before the first test week.
+A random forest, with a second forest fitted to its squared out-of-bag residuals for the spread, is a tree-based reference; a gradient-boosting quantile model was numerically unstable on the short training windows and is not reported.
+
+\subsection{Evaluation metrics}
+\label{sec:metrics}
+Accuracy is measured by the root mean squared error (RMSE) of the predicted mean in \ugm.
+The predictive distribution as a whole is scored by the continuous ranked probability score (CRPS, in \ugm; lower is better), \gr{$\mathrm{CRPS}(F,y)=\int\bigl(F(z)-\mathbb{1}\{z\ge y\}\bigr)^2\mathrm{d}z$ for a predicted cumulative distribution $F$ and an observation $y$, averaged over the test measurements,} a proper scoring rule that rewards both accuracy and sharpness~\cite{gneiting2007}; for the forecast we report its skill, \gr{$1-\mathrm{CRPS}_{\text{model}}/\mathrm{CRPS}_{\text{clim}}$ in \%, computed at each origin and averaged: it is positive when the model beats the climatology, the distribution of the earlier measurements of the same hour of the day and the same measurement type (cars, or the same station)}.
+Calibration is assessed with the coverage of the central 95\% prediction interval (90\% for the forecast) and the spread--skill ratio SSRAT, the mean predicted standard deviation divided by the RMSE on the $\log(1+\text{\pmtf})$ scale (ideally 1; below 1 means over-confident)~\cite{haynes2023}.
+The mean aleatoric and epistemic standard deviations of Eq.~\eqref{eq:decomp} are reported on the same log scale\gr{: RMSE and CRPS are thus in \ugm, whereas SSRAT and these standard deviations are on the $\log(1+\text{\pmtf})$ scale and the coverage is a fraction}.
+
+% =====================================================================
+\section{Results}
+\label{sec:results}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.62\textwidth]{fig_data_efficiency.pdf}
+  \caption{Data efficiency on the main test set (mean $\pm$ SD over five draws of the blocks; five seeds at 100\%). (b) Dashed: recalibrated on the validation blocks. (c)--(d) SDs of Eq.~\eqref{eq:decomp} on the $\log(1+\text{\pmtf})$ scale (PDP: no epistemic term).}
+  \label{fig:efficiency}
+\end{figure*}
+
+\begin{table}[t]
+  \centering
+  \caption{Main test set, raw predictions: mean $\pm$ SD over five draws of the training blocks (10\%) or five network seeds (100\%). CRPS, RMSE in \ugm; Cov.: coverage of the 95\% interval; bold: lowest mean.}
+  \label{tab:results}
+  \footnotesize
+  \setlength{\tabcolsep}{3.0pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & CRPS & RMSE & Cov. & SSRAT \\
+    \midrule
+    \multicolumn{5}{@{}l}{\emph{10\% of the training blocks (4 places)}} \\
+    PDP           & \textbf{1.37}$\pm$0.05 & 3.27$\pm$0.05 & 0.92$\pm$0.02 & 0.87$\pm$0.06 \\
+    MC dropout    & \textbf{1.37}$\pm$0.04 & \textbf{3.26}$\pm$0.04 & 0.91$\pm$0.03 & 0.86$\pm$0.06 \\
+    Ensemble      & \textbf{1.37}$\pm$0.05 & \textbf{3.26}$\pm$0.04 & 0.89$\pm$0.03 & 0.80$\pm$0.06 \\
+    \midrule
+    \multicolumn{5}{@{}l}{\emph{100\% of the training blocks (34 places)}} \\
+    PDP           & 1.18$\pm$0.03 & 2.99$\pm$0.05 & 0.95$\pm$0.01 & 0.91$\pm$0.02 \\
+    MC dropout    & 1.19$\pm$0.04 & 3.00$\pm$0.06 & 0.96$\pm$0.00 & 0.98$\pm$0.02 \\
+    Ensemble      & \textbf{1.14}$\pm$0.02 & \textbf{2.93}$\pm$0.03 & 0.95$\pm$0.01 & 0.92$\pm$0.02 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\emph{Data efficiency.} Removing places degrades every method (Table~\ref{tab:results}), most between 100 and 50\% of the blocks (Fig.~\ref{fig:efficiency}a): from 34 to 4 blocks the CRPS increases by 15\% for MC dropout, 16\% for PDP and 20\% for the ensemble, which gains the most from additional places.
+Calibration degrades together with accuracy: with 10\% of the blocks the raw 95\% intervals cover only 89--92\% of the test observations (SSRAT 0.80--0.87), against 95--96\% with all blocks (Fig.~\ref{fig:efficiency}b).
+Rescaling the predicted spread with one factor fitted on the validation blocks restores a coverage of 0.96--0.97 at every fraction, while changing the CRPS by at most 0.01\ugm.
+
+\emph{Uncertainty components.} The aleatoric standard deviation (0.42--0.48 on the log scale) dominates the epistemic one, which stays at 0.10--0.11 for the deep ensemble and 0.09--0.13 for MC dropout, lowest with few blocks (Fig.~\ref{fig:efficiency}c--d).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.55\textwidth]{fig_stations.pdf}
+  \caption{Cars (solid) and the test station (dashed), main test set, raw predictions, mean over draws; (c) on the $\log(1+\text{\pmtf})$ scale.}
+  \label{fig:stations}
+\end{figure*}
+
+\emph{The test station} measures more than the cars (mean 4.8 against 2.7\ugm) and is under-predicted by all methods: by 1.4--1.6\ugm{} with 10\% of the blocks, and by 0.6 (ensemble), 0.9 (PDP) and 0.5\ugm{} (MC dropout) with all of them (Fig.~\ref{fig:stations}a).
+With all blocks the raw intervals of the ensemble and MC dropout keep a 95\% coverage at the station (PDP 0.93), with half of the blocks or fewer 0.87--0.95.
+
+\emph{Comparison of the methods.} On the main test set with all blocks, the deep ensemble has the lowest CRPS: $-0.041$\ugm{} against PDP (95\% block-bootstrap interval $[-0.057, -0.023]$) and $-0.046$\ugm{} against MC dropout ($[-0.062, -0.033]$), i.e.\ 3.5 and 3.9\%: consistent, but small.
+With 10\% of the blocks the three methods are tied (PDP minus ensemble $-0.004$, $[-0.043, 0.023]$; MC dropout minus PDP $+0.001$, $[-0.014, 0.022]$), and at 25--50\% they differ by at most 0.01\ugm.
+The nine other split strategies show the same crossover (recalibrated predictions): with all blocks the ensemble beats MC dropout in 8/9 splits and PDP in 8/9, whereas with 10 or 25\% of the blocks PDP beats the ensemble in 7 and 6 splits and MC dropout in 6 and 4.
+
+\begin{table}[t]
+  \centering
+  \caption{Seven-day forecast at each test measurement's place (11 origins): CRPS skill over the climatology (mean, 95\% interval; day~1), origins won, and coverage of the conformal 90\% interval (pooled; range over origins).}
+  \label{tab:time}
+  \footnotesize
+  \setlength{\tabcolsep}{2.5pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & Skill (\%) & Day 1 (\%) & Won & Cov. (\%) \\
+    \midrule
+    PDP           & 4.1 [0.1, 8.0]  & 10.5 & 8/11 & 91 (34--97) \\
+    MC dropout    & 3.7 [$-0.4$, 7.8]          & 10.2 & 8/11 & 91 (34--97) \\
+    Ensemble      & 2.5 [$-2.7$, 7.7]          & 7.9  & 8/11 & 92 (26--98) \\
+    Random forest & $-0.8$ [$-8.6$, 6.9]       & 4.6  & 6/11 & 92 (14--99) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\emph{Forecasting forward in time.} Knowing whether a measurement comes from a car or a station already improves an hour-only climatology by 4.6\% in CRPS (10 of 11 origins); the neural methods improve on this baseline by a further 2.5--4.1\% and cannot be told apart (ensemble minus PDP $-1.5$\%, $[-3.3, 0.2]$; Table~\ref{tab:time}); the random forest does not.
+The gain comes from day~1 (8--11\%), when the previous day's level is known; it averages at most 1.5\% on days 2--7, and the weather observed in the test week does not improve PDP ($-0.4$\%, $[-2.7, 2.0]$).
+The 90\% intervals cover 85--98\% of the measurements at every origin up to 29~May, but for PDP only 79, 52 and 34\% at the last three, when the station concentrations rose well above those of the preceding weeks (under-prediction by 3.6--4.3\ugm{} at the last two origins, 3.1--4.0\ugm{} for the climatology).
+
+% =====================================================================
+\section{Discussion}
+\label{sec:discussion}
+\emph{Which method?} With many training places, the deep ensemble is the most accurate and calibrated without correction, also at the unseen station.
+This costs five trainings instead of one for a CRPS gain of 3.5\% over PDP.
+With few places it brings no benefit over a single PDP network, plausibly because members trained on the same few blocks make the same mistakes: their epistemic spread stays at 0.10--0.11 when blocks are removed, so they keep agreeing.
+MC dropout matches PDP at every fraction (with all blocks $+0.005$\ugm{}, $[-0.012, 0.026]$) and stays behind the ensemble; it is the best calibrated with all blocks (SSRAT 0.98), but its epistemic spread shrinks when places are removed.
+
+\emph{Why the uncertainty fails.} Both epistemic terms only measure disagreement between networks fitted to the same data, which may all extrapolate alike when the training places are few, as observed under dataset shift~\cite{ovadia2019}; our input clipping, which maps unseen places into the training range where the networks agree, may add to this (untested).
+The over-confidence is close to a global scale: one factor fitted on held-out places restores the coverage at every fraction, but cannot remove the station's under-prediction, a bias of the mean.
+In time, the skill is the persistence of the regional level, and conformal intervals assume that the calibration weeks resemble the test week~\cite{angelopoulos2021}: a rise above every level seen before breaks this, and no method anticipates it.
+
+\emph{Limitations.} The main limit is the amount of test data: 10 test blocks, one test station and one rise episode in six weeks make the intervals wide and the findings indicative, and tuning at 100\% may favor the full data.
+Some safeguards (clipping, equal budget, member removal) were added after seeing test scores during development, so the comparison is not fully blind.
+Moreover, overlapping test weeks make the skill intervals too narrow.
+
+% =====================================================================
+\section{Summary}
+\label{sec:summary}
+Neural networks can quantify the uncertainty of \pmtf{} at unmeasured places, but its reliability depends more on the number of measured places than on the method.
+With few places or changing conditions all methods become over-confident without their epistemic uncertainty showing it, so in practice the spread should be recalibrated on held-out places, a small epistemic spread should not be read as enough data, and models should be validated locally before use for alerts; with ten test places, one test station and one episode, these findings are indicative.
+
+\section*{Ethical risks}
+% 200-400 words, does not count in the 4 pages (Situation 1 of the project description: one identified risk).
+\emph{Risk: false reassurance in poorly measured places.} If maps or alerts were built on such models, the people affected would be residents, above all those most sensitive to \pmtf{} (people with respiratory or cardiovascular disease, children, the elderly)~\cite{who2021}, and the authorities deciding on alerts.
+Mobile measurements follow the routes driven by the cars, so some neighborhoods are covered by few measurements, and our results show that this is where the models fail silently: with few training places, the raw 95\% intervals cover only 89--92\% of the observations, the epistemic uncertainty does not grow, and the unseen station, which has the highest concentrations, is under-predicted by 1.4--1.6\ugm{} with a coverage down to 0.87.
+The forecast shows the same failure in time: when the station concentrations rose in early June, the 90\% intervals covered only 34--52\% of the measurements; the last three forecast origins contain station measurements only (the cars had stopped), so this failure is a result for the station alone and may not hold for mobile measurements.
+Under-prediction is the harmful direction, since residents would be told that the air is cleaner than it is, and if measurement coverage follows socioeconomic lines, as pollution exposure often does~\cite{hajat2015}, these errors would fall unequally.
+We consider the severity moderate, because such a model would complement rather than replace regulatory monitoring, and the likelihood high wherever the conditions differ from the training places.
+
+\emph{Evaluation and mitigation.} We measured this risk with calibration metrics (interval coverage and the spread--skill ratio) on spatially held-out blocks, separately for cars and for the station, as a function of the number of training places and over nine further split strategies, including whole held-out regions; over-confidence under such shifts is also documented in the literature~\cite{ovadia2019}.
+In response, we evaluate only on unseen places, report the station separately, recalibrate the predicted spread on held-out validation blocks (coverage 0.96--0.97 for every method and fraction), clip the inputs to their training range to prevent extreme extrapolation, and recommend the deep ensemble when enough places are available, since it was the most accurate and kept calibrated intervals at the unseen station.
+Two barriers remain: with a single test station and no socioeconomic data we could not test whether errors differ between neighborhoods, and recalibration widens the intervals but does not remove the bias at the station.
+Such models should therefore be validated locally before being used for alerts.
+
+\section*{Code and data availability}
+The code (one notebook for the spatial study, one for the temporal study, and a script that runs both) is available at \url{https://github.com/cissi987/Project-2-ML}; the README describes how to reproduce every table and figure.
+The data cannot be released.
+
+\section*{Acknowledgements}
+We thank the HOMES Lab (EPFL), in particular Prof.\ Kenan Zhang and her post-doctoral researcher Anna Paulish, for proposing and supervising this project and for preparing the data, and Sparrow City AG for providing the measurements.
+
+\bibliographystyle{IEEEtran}
+\bibliography{literature}
+
+\appendices
+
+\section{Hyperparameters and fixed settings}
+\label{app:hyper}
+\emph{Search.} Every random search is run once, with all training data, on validation data only (validation blocks; for the forecast the validation days of the first origin, 15~May, before every test week), and selects by the validation NLL after the variance recalibration (MC dropout in the spatial study: without recalibration, the Gaussian NLL with the total variance of 30 passes).
+Table~\ref{tab:hyper} lists the search spaces.
+The configurations are drawn at random from these grids; the first PDP trial is always the plain-NLL network ($\beta=0$, log-variance head), so the search can only improve on it.
+The full trial tables are in the repository (\texttt{results/*/tuning\_*.csv}).
+
+\begin{table}[h]
+  \centering
+  \caption{Random searches. $w$: width, $d$: hidden layers, $p$: dropout, $\eta$: learning rate, $\lambda$: weight decay (AdamW), var.: variance head (softplus or log-variance), warm-up: epochs training the mean only, $B$: batch size. Selected values in bold.}
+  \label{tab:hyper}
+  \footnotesize
+  \setlength{\tabcolsep}{2.5pt}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\columnwidth}>{\raggedright\arraybackslash}p{0.72\columnwidth}@{}}
+    \toprule
+    Model (trials) & Search space \\
+    \midrule
+    \multicolumn{2}{@{}l}{\emph{Spatial study}} \\
+    PDP (30) & $w\in\{\mathbf{64},128,256,512\}$, $d\in\{2,\mathbf{3},4\}$, $p\in\{0,0.05,0.1,\mathbf{0.2}\}$, $\eta\in\{3\!\cdot\!10^{-4},\mathbf{10^{-3}},3\!\cdot\!10^{-3}\}$, $\lambda\in\{10^{-6},\mathbf{10^{-5}},10^{-4},10^{-3}\}$, $\beta\in\{0,0.25,0.5,\mathbf{1}\}$, var.\ $\in\{$\textbf{softplus}, log$\}$, warm-up $\in\{\mathbf{0},5\}$, $B\in\{\mathbf{256},512,1024\}$ \\
+    Deep ensemble (3) & the 3 best PDP configurations, each as an ensemble of 5; selected: the second best single network ($w=64$, $d=4$, $p=0.05$, $\eta=3\!\cdot\!10^{-3}$, $\lambda=10^{-3}$, $\beta=1$, log-variance head, warm-up 5, $B=256$) \\
+    MC dropout (30) & $w\in\{\mathbf{64},128,256\}$, $d\in\{2,3,\mathbf{4}\}$, $p\in\{0.05,0.1,\mathbf{0.2},0.3\}$, $\eta\in\{3\!\cdot\!10^{-4},10^{-3},\mathbf{3\!\cdot\!10^{-3}}\}$, $\lambda\in\{\mathbf{10^{-5}},10^{-4},10^{-3}\}$; Gaussian NLL loss, log-variance head, $B=256$ \\
+    \midrule
+    \multicolumn{2}{@{}l}{\emph{Forecast (tuned at the first origin)}} \\
+    PDP (15) & as in the spatial study with $w\in\{64,128,\mathbf{256}\}$; selected $d=2$, $p=0.2$, $\eta=3\!\cdot\!10^{-4}$, $\lambda=10^{-4}$, $\beta=0.25$, softplus, warm-up 5, $B=512$; also used by the ensemble (5 members) \\
+    MC dropout (4) & the PDP configuration with $p\in\{\mathbf{0.05},0.1,0.2,0.3\}$; 30 passes \\
+    Random forest (15) & trees $\in\{100,\mathbf{200}\}$, depth $\in\{6,\mathbf{8},12,16\}$, min.\ leaf $\in\{5,\mathbf{10},20,40\}$, features $\in\{\mathbf{0.33},0.5,0.8\}$, min.\ leaf of the variance forest $\in\{\mathbf{30},100\}$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\emph{Fixed settings and why.}
+\begin{itemize}\setlength{\itemsep}{0pt}
+  \item \emph{Training.} At most 200 epochs (MC dropout 150) with early stopping after 20 epochs without improvement of the validation NLL (MC dropout 15), learning rate halved after 6 such epochs, gradient norm clipped at 5, variance floor $10^{-4}$ on the standardized scale: generous limits, so that early stopping, not the epoch budget, ends training. With fewer training blocks each epoch repeats the subset so that every fraction gets the same number of gradient steps; otherwise early stopping would stop the small subsets after very few updates.
+  \item \emph{Target and features.} $\log(1+\text{\pmtf})$ because the concentrations are right-skewed and must stay positive; standardization and clipping to the training range use the training subset only.
+  \item \emph{Spatial blocks.} The $8\times8$ blocks come with the dataset prepared by the HOMES Lab. Test 20\% and validation 15\% of the blocks are usual proportions that keep one station block in the test set; the test set is the best of 300 random draws for the similarity of its station share and \pmtf{} quantiles to the rest (no model output is used). Block size and these shares were not varied; the nine further split strategies vary the geometry of the test set instead.
+  \item \emph{Number of passes and members.} $T=100$ passes for MC dropout (30 during the search, for speed); $M=5$ members, the usual choice~\cite{lakshminarayanan2017}, confirmed by the validation NLL for 1 to 10 members (Section~\ref{sec:hyper}).
+  \item \emph{Removal of failed members (0.3).} On the main split, the worst member of an ensemble lies a median 0.04 (90\% quantile 0.09) above the median member in validation NLL; over all splits the kept worst members lie at most 0.26 above it, and the nine removed members 0.52 to 144 above it. The margin of 0.3 lies in this gap; no member was removed on the main split.
+  \item \emph{Repeats.} Five draws of the training blocks (five seeds at 100\%), the largest number our compute allowed for three methods and ten splits.
+  \item \emph{Forecast.} Horizon 7 days and an origin every 2 days give 11 origins in the campaign (their test weeks overlap, see Limitations); 5 validation days after a one-day gap; 60 scenarios $\times$ 3 draws of the place's vehicle conditions per test measurement; weather blocks of 3 consecutive days to keep the persistence of weather situations; a day has a regional level if the stations measured at least 6 of its hours (otherwise the last known level); conformal factors for days 1--2 and 3--7, each from at least 30 calibration measurements.
+  \item \emph{Reporting.} Groups of fewer than 30 measurements are never reported, as required by the confidentiality agreement.
+\end{itemize}
+
+\section{Use of AI tools}
+% Required by the course. CHECK that this describes accurately how YOU used AI tools, and edit it if needed.
+We used Claude (Anthropic), a large language model assistant, during the whole project:
+\begin{itemize}
+  \item \emph{Literature.} It searched for further references on UQ methods (in particular which method is the most basic and widely used), evaluation metrics and urban air-quality mapping.
+  \item \emph{Code.} Starting from our MC-dropout method, it cleaned and restructured the PDP and deep-ensemble methods, the notebook that evaluates all methods and exports aggregate results, and the forecast notebook (regional level model, rolling-origin backtest, ablations), and it implemented the changes we requested or that it proposed after reviewing results: block-level and station-stratified training subsets, repeated draws and seeds, recalibration (also for MC dropout), an equal training budget across fractions, the removal of failed ensemble members, feature clipping and the block bootstrap. After reviewing the forecast notebook, it also implemented the validation fixes we requested (forecast at the place of each measurement, tuning before every test week, conformal calibration on non-overlapping origins, separate scores for cars and stations, a lagged level feature and numerical safeguards). At the end it regrouped the code, unchanged, into one notebook per study (spatial and time) with a script that runs both, and wrote the script that checks every number of this report against the results and the README. It tested the code on synthetic data with the same columns; all experiments were run by us on our own computers.
+  \item \emph{Analysis.} It pointed out problems, e.g.\ a first test split without any station, early stopping that cut training short on small subsets, extreme extrapolation in some splits, that an early forecast setup was compared with a baseline that knew the measurement type while the models did not, and the numerical instability of the gradient-boosting forecast model.
+  \item \emph{Writing.} It wrote in \LaTeX{} the text, the tables and the figure script of this report from our aggregate results, and it restructured the report and suggested rewordings from the team's drafts; we revised the text and take full responsibility for its content.
+\end{itemize}
+In line with our confidentiality agreement with Sparrow City AG, the dataset was never shared with the assistant: it only received code, error messages without data values, and non-confidential aggregate results (scores, counts and figures) produced by the evaluation sections of our notebooks, which also suppress any group of fewer than 30 measurements.
+
+\end{document}
