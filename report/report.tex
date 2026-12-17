@@ -2,7 +2,6 @@
 % Limits (project description): 4 pages of main text; references, acknowledgements and an appendix on extra pages.
 % Required: an "Ethical risks" section (200-400 words, not counted in the 4 pages) and a description of AI usage in the appendix.
 % Never put confidential data (raw values, rows, station identifiers) in the report: aggregate results only.
-% \todo{...} (red in the PDF) marks text that still depends on our results or choices.
 \documentclass[10pt,conference,compsocconf]{IEEEtran}
 
 \usepackage{hyperref}
@@ -18,7 +17,6 @@
 \hypersetup{hidelinks}
 \graphicspath{{../figures/spatial/}{figures/}}
 \newcommand{\gr}[1]{#1}
-\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 \newcommand{\pmtf}{PM$_{2.5}$}
 \newcommand{\ugm}{\,\textmu g\,m$^{-3}$}
 
@@ -261,7 +259,7 @@ The code (one notebook for the spatial study, one for the temporal study, and a 
 The data cannot be released.
 
 \section*{Acknowledgements}
-We thank the HOMES Lab (EPFL), in particular Prof.\ Kenan Zhang and her post-doctoral researcher Anna Paulish, for proposing and supervising this project and for preparing the data, and Sparrow City AG for providing the measurements.
+We thank the HOMES Lab (EPFL), in particular Prof.\ Kenan Zhang and her doctoral assistant researcher Anna Paulish, for proposing and supervising this project and for preparing the data, and Sparrow City AG for providing the measurements.
 
 \bibliographystyle{IEEEtran}
 \bibliography{literature}
@@ -311,7 +309,6 @@ The full trial tables are in the repository (\texttt{results/*/tuning\_*.csv}).
 \end{itemize}
 
 \section{Use of AI tools}
-% Required by the course. CHECK that this describes accurately how YOU used AI tools, and edit it if needed.
 We used Claude (Anthropic), a large language model assistant, during the whole project:
 \begin{itemize}
   \item \emph{Literature.} It searched for further references on UQ methods (in particular which method is the most basic and widely used), evaluation metrics and urban air-quality mapping.
