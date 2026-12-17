@@ -3,7 +3,7 @@
 Data-efficient uncertainty quantification (UQ) for urban PM2.5 in space and time in Lausanne.
 CS-433 Machine Learning (EPFL), ML4Science project with the HOMES Lab (EPFL); measurements by Sparrow City AG.
 
-**Authors:** Clémentine Baudou, Lucas Olivier. **Supervision:** Prof. Kenan Zhang and Anna Paulish (HOMES Lab, EPFL).
+**Authors:** Clémentine Baudou, Lucas Olivier. **Supervision:** Anna Paulish (HOMES Lab, EPFL) and Prof. Kenan Zhang.
 
 We compare three neural UQ methods built on the same Gaussian network: a network predicting a Gaussian (PDP), MC dropout and a deep ensemble. We ask two questions:
 
