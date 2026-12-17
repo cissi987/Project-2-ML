@@ -3,7 +3,7 @@
 Data-efficient uncertainty quantification (UQ) for urban PM2.5 in space and time in Lausanne.
 CS-433 Machine Learning (EPFL), ML4Science project with the HOMES Lab (EPFL); measurements by Sparrow City AG.
 
-**Authors:** Clémentine Baudou, Lucas Olivier. **Supervision:** Anna Paulish (HOMES Lab, EPFL) and Prof. Kenan Zhang.
+**Authors:** Clémentine Baudou, Lucas Olivier. **Supervision:** Prof. Kenan Zhang and Anna Paulish (HOMES Lab, EPFL).
 
 We compare three neural UQ methods built on the same Gaussian network: a network predicting a Gaussian (PDP), MC dropout and a deep ensemble. We ask two questions:
 
@@ -82,7 +82,14 @@ It prints them and rewrites `requirements-lock.txt`.
 
 ## 2. Data
 
-**Where to get it.** The input table was prepared by the HOMES Lab (EPFL) from non-public measurements of Sparrow City AG. It is shared only with authorized members of the project, under a data-use agreement. Ask the HOMES Lab for access.
+**Why it is not here.** The input table was prepared by the HOMES Lab (EPFL) from non-public measurements of Sparrow City AG. Under the data-use agreement it may be used only for this course project, may not be uploaded to public repositories, websites or external AI services, and may be passed on to anyone outside the authorized project team only with prior written permission. It is therefore neither in this repository nor in the submission.
+
+**How to get access.**
+
+- *Who to contact:* the HOMES Lab at EPFL, which supervised the project: Prof. Kenan Zhang and Anna Paulish. The lab decides on each request, together with Sparrow City AG when needed.
+- *Who has access:* the authorized project team: the two authors and the HOMES Lab supervisors. The course staff (our TA mentor) get access through the HOMES Lab for grading.
+- *Conditions:* use for assessing or reproducing this project only, secure storage, no public upload, and deletion of all copies at the end of the course project unless the lab approves otherwise in writing.
+- *What you receive:* two CSV files from the HOMES Lab: the data table, `may2024_lausanne_table.csv` (described below), and a second file describing its columns. Only the data table is read by the code. Nothing else is needed.
 
 **Where to put it.** Save the table as `data/may2024_lausanne_table.csv` in the repository folder. The `data/` folder is excluded by `.gitignore`. To use another path, run `python RUN-STUDIES.py --data PATH`, or change `DATA_PATH` in the first code cell of each notebook.
 
